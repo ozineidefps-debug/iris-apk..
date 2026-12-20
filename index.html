@@ -58,7 +58,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </head>
 <body>
 <div id="chat">
-  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v4</small></div></div>
+  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v5</small></div></div>
   <div id="msgs"></div>
   <div id="dock"><label id="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="file" type="file" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed"></label><small>Enviar .zip ou imagens</small></div>
 </div>
@@ -88,7 +88,8 @@ const IMG=/\.(jpe?g|png|webp|gif)$/i;
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-const rtl=true,TXTM=['gemini-2.5-flash-lite','gemini-2.5-flash','gemini-3.5-flash'],mi={txt:0};
+const rtl=true,TXTM=['gemini-3.5-flash-lite','gemini-3.5-flash'],mi={txt:0};
+let modelsReady=null;
 function getKey(){return lsGet('gk')||''}
 let chapters=[],ci=0,pi=0,token=0,narr=false,cache={},ptVoices=[],uiT;
 
@@ -151,7 +152,7 @@ $('#file').onchange=async e=>{
 function askKey(){
   return new Promise(res=>{
     const d=add('bot','<p>Para a IA ler os balões, cole sua chave gratuita do Google AI Studio (aistudio.google.com/apikey). Ela fica só neste celular.</p><input type="password" placeholder="Chave da API" autocomplete="off"><button>Salvar</button>');
-    d.querySelector('button').onclick=()=>{const v=d.querySelector('input').value.trim();if(!v)return;lsSet('gk',v);d.remove();res()};
+    d.querySelector('button').onclick=()=>{const v=d.querySelector('input').value.trim();if(!v)return;lsSet('gk',v);modelsReady=null;d.remove();res()};
   });
 }
 /* ---------- leitor ---------- */
@@ -200,7 +201,20 @@ async function toB64(blob){
 let busy=0;const waitq=[];
 async function lim(fn){if(busy>=3)await new Promise(r=>waitq.push(r));busy++;try{return await fn()}finally{busy--;const n=waitq.shift();if(n)n()}}
 function callG(kind,body){return lim(()=>callG0(kind,body))}
+function verOf(n){const m=n.match(/gemini-(\d+(?:\.\d+)?)/);return m?parseFloat(m[1]):0}
+async function pickModels(){
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':getKey()}});
+    if(!r.ok)return;
+    const j=await r.json();
+    const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0&&/gemini-.*flash/.test(m.name)&&!/tts|image|live|audio|embed|robotics|computer|custom|exp/.test(m.name)).map(m=>m.name.replace('models/',''));
+    ok.sort((a,b)=>{const la=/lite/.test(a)?0:1,lb=/lite/.test(b)?0:1;return la-lb||verOf(b)-verOf(a)||a.length-b.length});
+    if(ok.length){TXTM.splice(0,TXTM.length,...ok.slice(0,4));mi.txt=0}
+  }catch(e){}
+}
 async function callG0(kind,body){
+  if(!modelsReady)modelsReady=pickModels();
+  await modelsReady;
   const list=TXTM;
   for(let t=0;t<5;t++){
     const m=list[mi[kind]];
@@ -208,7 +222,7 @@ async function callG0(kind,body){
     if(r.ok)return r.json();
     const e=await r.text();
     window.__le=r.status+' '+m+' | chave ...'+getKey().slice(-4)+' | '+e.replace(/\s+/g,' ').slice(0,260);
-    if(r.status===403||(r.status===400&&/API key/i.test(e))){lsSet('gk','');throw new Error('chave inválida: '+window.__le)}
+    if(r.status===403||(r.status===400&&/API key/i.test(e))){lsSet('gk','');modelsReady=null;throw new Error('chave inválida: '+window.__le)}
     if((r.status===404||r.status===429)&&mi[kind]<list.length-1){mi[kind]++;continue}
     if(r.status===429||r.status===503){mi[kind]=0;await sleep(4000*(t+1));continue}
     throw new Error(window.__le);
@@ -222,6 +236,7 @@ function analyze(c,p){
     const data=await toB64(chapters[c].pages[p].blob);
     const body=JSON.stringify({contents:[{role:'user',parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data}}]}],generationConfig:{responseMimeType:'application/json'}});
     const j=await callG('txt',body);
+    if(j.promptFeedback&&j.promptFeedback.blockReason){status('Google bloqueou esta página ('+j.promptFeedback.blockReason+')');return[]}
     const txt=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts.map(x=>x.text||'').join(''))||'[]';
     try{const arr=JSON.parse(txt.replace(/```json|```/g,'').trim());return Array.isArray(arr)?arr:[]}catch(e){return []}
   })();
@@ -357,4 +372,4 @@ $('#dl').onclick=()=>{
 };
 </script>
 </body>
-</html>  
+</html>
