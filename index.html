@@ -58,7 +58,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </head>
 <body>
 <div id="chat">
-  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v5</small></div></div>
+  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v6</small></div></div>
   <div id="msgs"></div>
   <div id="dock"><label id="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="file" type="file" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed"></label><small>Enviar .zip ou imagens</small></div>
 </div>
@@ -164,7 +164,7 @@ function showUI(){
 }
 function openReader(){
   $('#chat').style.display='none';$('#reader').style.display='block';
-  ci=0;pi=0;narr=true;paused=false;pzSync();sync();showUI();
+  ci=0;pi=0;narr=true;paused=false;lastKey='';seen=[];pzSync();sync();showUI();
   go(0,0,false);
 }
 function fit(){
@@ -229,39 +229,63 @@ async function callG0(kind,body){
   }
   throw new Error('Google respondeu: '+window.__le);
 }
+let seen=[];
 function analyze(c,p){
   const k=c+'-'+p;if(cache[k])return cache[k];
   cache[k]=(async()=>{
-    const prompt='Você lê páginas de mangá/quadrinhos. Liste SOMENTE as falas que aparecem em balões de fala, na ordem correta de leitura (mangá: balões da direita para a esquerda, de cima para baixo). Para cada fala, identifique quem fala APENAS pela aparência visível, com artigo e uma ou duas palavras: "o homem", "a mulher", "a menina", "o menino", "a criança", "o bebê", "a idosa", "o idoso", "o cachorro", etc. No campo "para", diga com quem a pessoa está falando (mesmo estilo, ex.: "a mulher"), olhando para quem ela olha ou aponta; se não tiver certeza, deixe "para" vazio. Se houver mais de uma pessoa do mesmo tipo, diferencie por um traço visível (ex.: "mulher de cabelo curto"). NUNCA deduza parentesco ou relação (não use pai, mãe, filho, irmão, marido, esposa) e só use um nome próprio se ele estiver escrito na imagem. Mantenha o mesmo rótulo para a mesma pessoa na página. Traduza cada fala para português do Brasil, curta e natural. Ignore onomatopeias, créditos e textos fora de balões. Responda apenas JSON no formato [{"personagem":"...","para":"...","fala":"..."}]. Se não houver falas, responda [].';
+    const prompt='Você lê páginas de mangá/quadrinhos. Liste SOMENTE as falas que aparecem em balões de fala, na ordem correta de leitura (mangá: balões da direita para a esquerda, de cima para baixo). '
+    +'Campo "personagem": descreva quem fala pela aparência visível, com artigo e 3 a 6 palavras, incluindo roupa e/ou cabelo para distinguir (ex.: "a mulher de blusa preta e cabelo longo", "o rapaz de uniforme escolar", "o idoso de bigode", "o cachorro marrom"). '
+    +'Campo "tipo": exatamente um destes: homem, mulher, menino, menina, bebê, idoso, idosa, animal. '
+    +'Campo "para": com quem a pessoa está falando, no mesmo estilo de descrição; se não tiver certeza, deixe vazio. '
+    +'Só use parentesco ou relação (mãe, pai, esposa, marido, filho, irmã) se isso estiver claro nas falas ou legendas da própria página; caso contrário descreva só pela aparência, sem deduzir relação. '
+    +'Só use nome próprio se ele estiver escrito na imagem. Use sempre o mesmo rótulo para a mesma pessoa.'
+    +(seen.length?' Personagens já identificados nesta obra (se for a mesma pessoa, use EXATAMENTE o mesmo rótulo): '+seen.join('; ')+'.':'')
+    +' Traduza cada fala para português do Brasil, curta e natural. Ignore onomatopeias, créditos e textos fora de balões. Responda apenas JSON no formato [{"personagem":"...","tipo":"...","para":"...","fala":"..."}]. Se não houver falas, responda [].';
     const data=await toB64(chapters[c].pages[p].blob);
     const body=JSON.stringify({contents:[{role:'user',parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data}}]}],generationConfig:{responseMimeType:'application/json'}});
     const j=await callG('txt',body);
     if(j.promptFeedback&&j.promptFeedback.blockReason){status('Google bloqueou esta página ('+j.promptFeedback.blockReason+')');return[]}
-    const txt=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts.map(x=>x.text||'').join(''))||'[]';
-    try{const arr=JSON.parse(txt.replace(/```json|```/g,'').trim());return Array.isArray(arr)?arr:[]}catch(e){return []}
+    const cand=(j.candidates&&j.candidates[0])||{};
+    const parts=(cand.content&&cand.content.parts)||[];
+    if(!parts.length&&cand.finishReason&&cand.finishReason!=='STOP'){status('Google não leu esta página ('+cand.finishReason+')');return[]}
+    const txt=parts.map(x=>x.text||'').join('')||'[]';
+    try{
+      let arr=JSON.parse(txt.replace(/```json|```/g,'').trim());
+      if(!Array.isArray(arr))return[];
+      arr=arr.filter(x=>x&&x.fala);
+      for(const x of arr){if(x.personagem&&seen.indexOf(x.personagem)<0){seen.push(x.personagem);if(seen.length>10)seen.shift()}}
+      return arr;
+    }catch(e){return []}
   })();
   cache[k].catch(()=>{delete cache[k]});
   return cache[k];
 }
 
-function voiceFor(name){
-  const n=(name||'').toLowerCase();let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;
-  let pitch;
-  if(/beb[êe]/.test(n))pitch=1.9;
-  else if(/(crian[çc]a|menin[oa]|garot[oa])/.test(n))pitch=1.7;
-  else if(/(mulher|moça|senhora|idosa|vov[óo]|dama)/.test(n))pitch=1.4;
-  else if(/(homem|senhor|idoso|av[ôo]|rapaz)/.test(n))pitch=.65;
-  else if(/(cachorro|c[ãa]o|gato|animal)/.test(n))pitch=1.2;
-  else pitch=.75+(h%9)*.11;
-  return{pitch,voice:ptVoices.length?ptVoices[h%ptVoices.length]:null};
+const PITCH={'homem':.75,'mulher':1.3,'menino':1.6,'menina':1.7,'bebê':1.9,'bebe':1.9,'idoso':.6,'idosa':1.1,'animal':1.2};
+function pitchFor(l){
+  const t=(l.tipo||'').toLowerCase().trim();
+  if(PITCH[t])return PITCH[t];
+  const n=((l.personagem||'')+'').toLowerCase();
+  if(/beb[êe]/.test(n))return 1.9;
+  if(/(menin[oa]|crian[çc]a|garot[oa])/.test(n))return /menino|garoto/.test(n)?1.6:1.7;
+  if(/idosa|vov[óo]|senhora/.test(n))return 1.1;
+  if(/idoso|av[ôo]|senhor/.test(n))return .6;
+  if(/(mulher|moça|esposa|m[ãa]e)/.test(n))return 1.3;
+  if(/(homem|rapaz|marido|pai)/.test(n))return .75;
+  return 1;
 }
-function lineText(l){return (l.personagem||'Alguém')+(l.para?' para '+l.para:'')+' falou: '+(l.fala||'')}
-function speakB(l){
-  return new Promise(res=>{
-    const u=new SpeechSynthesisUtterance(lineText(l));
-    u.lang='pt-BR';const v=voiceFor(l.personagem);u.pitch=v.pitch;if(v.voice)u.voice=v.voice;
-    u.onend=u.onerror=res;speechSynthesis.speak(u);
-  });
+function say(text,pitch){
+  if(window.Android){
+    return new Promise(res=>{ttsMine=++ttsId;ttsRes=res;try{Android.speak(ttsMine,text,pitch)}catch(e){ttsRes=null;res()}});
+  }
+  if(TTS){
+    return new Promise(res=>{
+      const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.pitch=pitch;
+      if(ptVoices.length)u.voice=ptVoices[0];
+      u.onend=u.onerror=res;speechSynthesis.speak(u);
+    });
+  }
+  status(text);return sleep(1500+text.length*70).then(()=>status(''));
 }
 function stopSpeech(){
   if(TTS)speechSynthesis.cancel();
@@ -282,14 +306,17 @@ function ahead(c,p){
 let paused=false;
 let ttsId=0,ttsRes=null,ttsMine=0;
 window.__ttsDone=id=>{if(ttsRes&&id===ttsMine){const r=ttsRes;ttsRes=null;r()}};
-function speakLine(l,my){
-  const text=lineText(l);
-  const v=voiceFor(l.personagem);
-  if(window.Android){
-    return new Promise(res=>{ttsMine=++ttsId;ttsRes=res;try{Android.speak(ttsMine,text,v.pitch)}catch(e){ttsRes=null;res()}});
+let lastKey='';
+async function speakLine(l,my){
+  if(!l||!l.fala)return;
+  const key=(l.personagem||'')+'>'+(l.para||'');
+  if(key!=='>'&&key!==lastKey){
+    await say((l.personagem||'Alguém')+(l.para?' para '+l.para:'')+' falou:',1);
+    if(paused||my!==token)return;
+    lastKey=key;
   }
-  if(TTS)return speakB(l);
-  status(text);return sleep(1500+text.length*70).then(()=>status(''));
+  if(paused||my!==token)return;
+  await say(l.fala,pitchFor(l));
 }
 async function speakPage(pr,my){
   if(!pr||!pr.lines.length)return;
