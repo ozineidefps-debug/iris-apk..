@@ -1,4 +1,4 @@
-mm<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -58,7 +58,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </head>
 <body>
 <div id="chat">
-  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v3</small></div></div>
+  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v4</small></div></div>
   <div id="msgs"></div>
   <div id="dock"><label id="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="file" type="file" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed"></label><small>Enviar .zip ou imagens</small></div>
 </div>
@@ -207,12 +207,13 @@ async function callG0(kind,body){
     const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':getKey()},body});
     if(r.ok)return r.json();
     const e=await r.text();
-    if(r.status===403||(r.status===400&&/API key/i.test(e))){lsSet('gk','');throw new Error('chave da API inválida. Envie o mangá de novo e cole outra chave')}
+    window.__le=r.status+' '+m+' | chave ...'+getKey().slice(-4)+' | '+e.replace(/\s+/g,' ').slice(0,260);
+    if(r.status===403||(r.status===400&&/API key/i.test(e))){lsSet('gk','');throw new Error('chave inválida: '+window.__le)}
     if((r.status===404||r.status===429)&&mi[kind]<list.length-1){mi[kind]++;continue}
-    if(r.status===429||r.status===503){mi[kind]=0;await sleep(6000*(t+1));continue}
-    throw new Error('API '+r.status+' ('+m+'): '+e.replace(/\s+/g,' ').slice(0,170));
+    if(r.status===429||r.status===503){mi[kind]=0;await sleep(4000*(t+1));continue}
+    throw new Error(window.__le);
   }
-  throw new Error('limite de uso da chave esgotado. Espere alguns minutos ou crie outra chave em um projeto novo');
+  throw new Error('Google respondeu: '+window.__le);
 }
 function analyze(c,p){
   const k=c+'-'+p;if(cache[k])return cache[k];
@@ -356,4 +357,4 @@ $('#dl').onclick=()=>{
 };
 </script>
 </body>
-</html>
+</html>  
