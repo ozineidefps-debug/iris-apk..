@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+mm<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -58,7 +58,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </head>
 <body>
 <div id="chat">
-  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões</small></div></div>
+  <div id="top"><div class="logo">読</div><div><b>Leitor IA</b><small>lê o mangá e fala os balões · v3</small></div></div>
   <div id="msgs"></div>
   <div id="dock"><label id="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="file" type="file" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed"></label><small>Enviar .zip ou imagens</small></div>
 </div>
@@ -68,6 +68,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
   <div id="ovt" class="ov">
     <button id="back" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-6l-6 6 6 6"/></svg></button>
     <div class="t"><b id="ttl"></b><small id="sub"></small></div>
+    <button id="pz" aria-label="Pausar voz"><svg viewBox="0 0 24 24"><path id="pzi" d="M8 5v14M16 5v14"/></svg></button>
     <button id="drop" aria-label="Capítulos"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
   </div>
   <div id="ovb" class="ov">
@@ -87,7 +88,7 @@ const IMG=/\.(jpe?g|png|webp|gif)$/i;
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-const rtl=true,TXTM=['gemini-3.5-flash','gemini-3.7-flash','gemini-3.8-flash','gemini-2.5-flash'],mi={txt:0};
+const rtl=true,TXTM=['gemini-2.5-flash-lite','gemini-2.5-flash','gemini-3.5-flash'],mi={txt:0};
 function getKey(){return lsGet('gk')||''}
 let chapters=[],ci=0,pi=0,token=0,narr=false,cache={},ptVoices=[],uiT;
 
@@ -142,13 +143,7 @@ $('#file').onchange=async e=>{
       chapters.push({title:/^\s*\d+\s*[-_.]/.test(g.base)?g.base:(chapters.length+1)+' - '+g.base,pages});
     }
     setPct(100);await sleep(400);
-    pb.querySelector('span').textContent='Preparando a voz';setPct(0);
-    const first=[];let pos=[0,0];
-    for(let i=0;i<PRE&&pos;i++){first.push(pos);pos=nextPos(pos[0],pos[1])}
-    let k=0,warn='';
-    await Promise.all(first.map(q=>prepare(q[0],q[1]).catch(e=>{warn=e.message}).then(()=>{k++;setPct(Math.round(k/first.length*100))})));
-    if(warn)add('bot','<p>Aviso: '+esc(warn)+'</p>');
-    await sleep(300);
+    pb.remove();
     openReader();
   }catch(err){pb.remove();add('bot','<p>Não consegui abrir: '+esc(err.message)+'.</p>')}
 };
@@ -164,11 +159,11 @@ function status(t){const s=$('#st');if(!t){s.classList.remove('on');return}s.tex
 function sync(){$('#narr').classList.toggle('off',!narr)}
 function showUI(){
   $('#ovt').classList.remove('hide');$('#ovb').classList.remove('hide');
-  clearTimeout(uiT);uiT=setTimeout(()=>{if($('#menu').style.display!=='block'){$('#ovt').classList.add('hide');$('#ovb').classList.add('hide')}},3200);
+  clearTimeout(uiT);uiT=setTimeout(()=>{if($('#menu').style.display!=='block'&&!paused){$('#ovt').classList.add('hide');$('#ovb').classList.add('hide')}},3200);
 }
 function openReader(){
   $('#chat').style.display='none';$('#reader').style.display='block';
-  ci=0;pi=0;narr=true;sync();showUI();
+  ci=0;pi=0;narr=true;paused=false;pzSync();sync();showUI();
   go(0,0,false);
 }
 function fit(){
@@ -184,19 +179,19 @@ async function show(c,p,flip){
   if(flip&&im.src){
     leaf=document.createElement('img');leaf.className='leaf';leaf.src=im.src;
     leaf.style.transformOrigin='left center';
-    leaf.style.transition='transform 1s ease-in-out';
+    leaf.style.transition='transform .7s ease-in-out';
     book.appendChild(leaf);
   }
   await setSrc(chapters[c].pages[p].url);
   $('#ttl').textContent=chapters[c].title;
   $('#sub').textContent='Capítulo '+(c+1)+' de '+chapters.length;
   $('#cnt').textContent=(p+1)+' / '+chapters[c].pages.length;
-  if(leaf){leaf.getBoundingClientRect();leaf.style.transform='rotateY(-180deg)';await sleep(1050);leaf.remove()}
+  if(leaf){leaf.getBoundingClientRect();leaf.style.transform='rotateY(-180deg)';setTimeout(()=>leaf.remove(),760)}
 }
 
 async function toB64(blob){
   const bmp=await createImageBitmap(blob);
-  const s=Math.min(1,1000/Math.max(bmp.width,bmp.height));
+  const s=Math.min(1,900/Math.max(bmp.width,bmp.height));
   const c=document.createElement('canvas');c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);
   c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
   return c.toDataURL('image/jpeg',.85).split(',')[1];
@@ -207,22 +202,22 @@ async function lim(fn){if(busy>=3)await new Promise(r=>waitq.push(r));busy++;try
 function callG(kind,body){return lim(()=>callG0(kind,body))}
 async function callG0(kind,body){
   const list=TXTM;
-  for(let t=0;t<4;t++){
+  for(let t=0;t<5;t++){
     const m=list[mi[kind]];
     const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':getKey()},body});
     if(r.ok)return r.json();
     const e=await r.text();
-    if((r.status===404||(r.status===429&&/limit: 0/.test(e)))&&mi[kind]<list.length-1){mi[kind]++;t--;continue}
     if(r.status===403||(r.status===400&&/API key/i.test(e))){lsSet('gk','');throw new Error('chave da API inválida. Envie o mangá de novo e cole outra chave')}
-    if(r.status===429||r.status===503){await sleep(8000*(t+1));continue}
+    if((r.status===404||r.status===429)&&mi[kind]<list.length-1){mi[kind]++;continue}
+    if(r.status===429||r.status===503){mi[kind]=0;await sleep(6000*(t+1));continue}
     throw new Error('API '+r.status+' ('+m+'): '+e.replace(/\s+/g,' ').slice(0,170));
   }
-  throw new Error('limite de uso da API, tente de novo em instantes');
+  throw new Error('limite de uso da chave esgotado. Espere alguns minutos ou crie outra chave em um projeto novo');
 }
 function analyze(c,p){
   const k=c+'-'+p;if(cache[k])return cache[k];
   cache[k]=(async()=>{
-    const prompt='Você lê páginas de mangá/anime. Liste SOMENTE as falas que aparecem em balões de fala, na ordem correta de leitura (mangá: balões da direita para a esquerda, de cima para baixo). Para cada fala, diga quem fala com um nome curto e consistente: use o nome se souber, senão descreva (ex.: "o pai", "a mãe", "o menino"). Traduza cada fala para português do Brasil. Ignore onomatopeias, créditos e legendas fora de balões. Responda apenas JSON no formato [{"personagem":"...","fala":"..."}]. Se não houver falas, responda [].';
+    const prompt='Você lê páginas de mangá/quadrinhos. Liste SOMENTE as falas que aparecem em balões de fala, na ordem correta de leitura (mangá: balões da direita para a esquerda, de cima para baixo). Para cada fala, identifique quem fala APENAS pela aparência visível, com artigo e uma ou duas palavras: "o homem", "a mulher", "a menina", "o menino", "a criança", "o bebê", "a idosa", "o idoso", "o cachorro", etc. No campo "para", diga com quem a pessoa está falando (mesmo estilo, ex.: "a mulher"), olhando para quem ela olha ou aponta; se não tiver certeza, deixe "para" vazio. Se houver mais de uma pessoa do mesmo tipo, diferencie por um traço visível (ex.: "mulher de cabelo curto"). NUNCA deduza parentesco ou relação (não use pai, mãe, filho, irmão, marido, esposa) e só use um nome próprio se ele estiver escrito na imagem. Mantenha o mesmo rótulo para a mesma pessoa na página. Traduza cada fala para português do Brasil, curta e natural. Ignore onomatopeias, créditos e textos fora de balões. Responda apenas JSON no formato [{"personagem":"...","para":"...","fala":"..."}]. Se não houver falas, responda [].';
     const data=await toB64(chapters[c].pages[p].blob);
     const body=JSON.stringify({contents:[{role:'user',parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data}}]}],generationConfig:{responseMimeType:'application/json'}});
     const j=await callG('txt',body);
@@ -236,15 +231,18 @@ function analyze(c,p){
 function voiceFor(name){
   const n=(name||'').toLowerCase();let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;
   let pitch;
-  if(/\b(m[ãa]e|mulher|menina|garota|senhora|vov[óo]|irm[ãa]|moça|ela)\b/.test(n))pitch=1.45;
-  else if(/\b(menino|crian[çc]a|garoto|filho|filha)\b/.test(n))pitch=1.75;
-  else if(/\b(pai|homem|senhor|vov[ôo]|av[ôo]|irm[ãa]o|ele)\b/.test(n))pitch=.65;
+  if(/beb[êe]/.test(n))pitch=1.9;
+  else if(/(crian[çc]a|menin[oa]|garot[oa])/.test(n))pitch=1.7;
+  else if(/(mulher|moça|senhora|idosa|vov[óo]|dama)/.test(n))pitch=1.4;
+  else if(/(homem|senhor|idoso|av[ôo]|rapaz)/.test(n))pitch=.65;
+  else if(/(cachorro|c[ãa]o|gato|animal)/.test(n))pitch=1.2;
   else pitch=.75+(h%9)*.11;
   return{pitch,voice:ptVoices.length?ptVoices[h%ptVoices.length]:null};
 }
+function lineText(l){return (l.personagem||'Alguém')+(l.para?' para '+l.para:'')+' falou: '+(l.fala||'')}
 function speakB(l){
   return new Promise(res=>{
-    const u=new SpeechSynthesisUtterance((l.personagem||'Alguém')+' falou: '+(l.fala||''));
+    const u=new SpeechSynthesisUtterance(lineText(l));
     u.lang='pt-BR';const v=voiceFor(l.personagem);u.pitch=v.pitch;if(v.voice)u.voice=v.voice;
     u.onend=u.onerror=res;speechSynthesis.speak(u);
   });
@@ -254,7 +252,7 @@ function stopSpeech(){
   if(window.Android){try{Android.stop()}catch(e){}}
   if(ttsRes){const r=ttsRes;ttsRes=null;r()}
 }
-const PRE=2,AHEAD=6;let pq={};
+const PRE=2,AHEAD=2;let pq={};
 function prepare(c,p){
   const k=c+'-'+p;if(pq[k])return pq[k];
   pq[k]=(async()=>{const lines=await analyze(c,p);return{lines,chunks:[],aud:[],err:''}})();
@@ -265,10 +263,11 @@ function ahead(c,p){
   let pos=[c,p];
   for(let i=0;i<AHEAD&&pos;i++){prepare(pos[0],pos[1]).catch(()=>{});pos=nextPos(pos[0],pos[1])}
 }
+let paused=false;
 let ttsId=0,ttsRes=null,ttsMine=0;
 window.__ttsDone=id=>{if(ttsRes&&id===ttsMine){const r=ttsRes;ttsRes=null;r()}};
 function speakLine(l,my){
-  const text=(l.personagem||'Alguém')+' falou: '+(l.fala||'');
+  const text=lineText(l);
   const v=voiceFor(l.personagem);
   if(window.Android){
     return new Promise(res=>{ttsMine=++ttsId;ttsRes=res;try{Android.speak(ttsMine,text,v.pitch)}catch(e){ttsRes=null;res()}});
@@ -279,8 +278,14 @@ function speakLine(l,my){
 async function speakPage(pr,my){
   if(!pr||!pr.lines.length)return;
   for(const l of pr.lines){
-    if(my!==token)return;
-    await speakLine(l,my);
+    let again;
+    do{
+      while(paused){await sleep(120);if(my!==token)return}
+      if(my!==token)return;
+      again=false;
+      await speakLine(l,my);
+      if(paused&&my===token)again=true;
+    }while(again);
   }
 }
 function nextPos(c,p){if(p+1<chapters[c].pages.length)return[c,p+1];if(c+1<chapters.length)return[c+1,0];return null}
@@ -289,20 +294,21 @@ function prevPos(c,p){if(p>0)return[c,p-1];if(c>0)return[c-1,chapters[c-1].pages
 async function go(c,p,flip){
   const my=++token;ci=c;pi=p;stopSpeech();
   if(narr)status('');
+  let pp=narr?prepare(c,p):null;
+  if(narr)ahead(c,p);
   await show(c,p,flip);
   if(my!==token||!narr)return;
-  const hold=sleep(700);
+  pp=pp||prepare(c,p);
   let done=false,pr=null;
-  const pp=prepare(c,p);pp.then(()=>{done=true},()=>{done=true});
-  ahead(c,p);
+  pp.then(()=>{done=true},()=>{done=true});
   setTimeout(()=>{if(!done&&my===token)status('Preparando a voz...')},400);
-  try{pr=await pp}catch(e){status('Erro: '+e.message);await sleep(3500)}
-  await hold;
+  try{pr=await pp}catch(e){status('Erro: '+e.message);add('bot','<p>Erro: '+esc(e.message)+'</p>');narr=false;sync();return}
   if(my!==token)return;
   status('');
   await speakPage(pr,my);
   if(my!==token||!narr)return;
-  await sleep(500);
+  while(paused){await sleep(120);if(my!==token)return}
+  await sleep(250);
   if(my!==token)return;
   const nx=nextPos(c,p);
   if(nx)go(nx[0],nx[1],true);else{narr=false;sync();status('Fim')}
@@ -323,9 +329,15 @@ $('#narr').onclick=()=>{
   if(narr)go(ci,pi,false);else{token++;stopSpeech();status('')}
 };
 $('#back').onclick=()=>{
-  token++;narr=false;stopSpeech();status('');
+  token++;narr=false;paused=false;stopSpeech();status('');
   $('#reader').style.display='none';$('#chat').style.display='flex';
   add('bot','<p>Quer ler outro? Toque no <b>+</b>.</p>');
+};
+function pzSync(){$('#pzi').setAttribute('d',paused?'M7 4l13 8-13 8z':'M8 5v14M16 5v14')}
+$('#pz').onclick=()=>{
+  showUI();
+  paused=!paused;pzSync();
+  if(paused){stopSpeech();status('Voz pausada')}else{status('')}
 };
 $('#drop').onclick=()=>{
   const m=$('#menu');showUI();
