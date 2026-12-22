@@ -7,7 +7,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o projeto.zip
+      - name: Abrir o projeto mais novo
+        run: |
+          ZIP=$(ls projeto-*.zip | sort -V | tail -1)
+          echo "Usando: $ZIP"
+          unzip -o "$ZIP"
+          echo "Versão do app:"
+          grep -o 'v0\.[0-9]*' index.html | head -1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
